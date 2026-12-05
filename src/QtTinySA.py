@@ -37,6 +37,7 @@ from PySide6.QtGui import QPixmap, QIcon, QFontDatabase
 
 import queue
 import shutil
+import argparse
 import platformdirs
 import csv
 import numpy as np
@@ -48,6 +49,7 @@ from io import BytesIO
 from QtTinyExporters import WWBExporter, WSMExporter
 from QtTinyResources import resource_path
 from QtTinySAGraphs import SurfaceGraph
+from QtTinyOSC import OSCServer
 
 # Defaults to non local configuration/data dirs - needed for packaging
 if system() == "Linux":
@@ -1840,6 +1842,8 @@ def fetchVersion(db):
 
 
 def exit_handler():
+    if osc:
+        osc.close()
     if len(tinySA.ports) != 0:
         # save the marker frequencies
         record = numbers.tm.record(0)
@@ -2115,10 +2119,120 @@ def connectPassive():
     QtTSA.y_rotation.valueChanged.connect(lambda: tinySA.timespectrum.rotateY(QtTSA.y_rotation.value()))
 
 ###############################################################################
+# OSC remote control.  All handlers run in the GUI thread (see QtTinyOSC.py).
+# Frequencies are in MHz and RBW in kHz, the same units as the GUI.
+
+
+def oscRun(*args):  # /tinysa/run [1|0]  - no argument or non-zero starts the sweep, zero stops it
+    start = True if not args else bool(float(args[0]))
+    if tinySA.usb is None:
+        logging.info('OSC: TinySA not connected')
+        return
+    if start != tinySA.sweeping and QtTSA.scan_button.isEnabled():
+        tinySA.scan()
+
+
+def oscStop(*args):
+    oscRun(0)
+
+
+def oscToggle(*args):
+    oscRun(0 if tinySA.sweeping else 1)
+
+
+def oscFreqRange(startF, stopF):  # MHz
+    startF, stopF = sorted((float(startF), float(stopF)))
+    QtTSA.start_freq.setValue(startF)
+    QtTSA.stop_freq.setValue(stopF)
+    tinySA.freq_changed(False)
+    numbers.dwm.submit()
+
+
+def oscStart(startF):
+    oscFreqRange(float(startF), max(float(startF), QtTSA.stop_freq.value()))
+
+
+def oscStopF(stopF):
+    oscFreqRange(min(float(stopF), QtTSA.start_freq.value()), float(stopF))
+
+
+def oscCentreSpan(centreF, spanF):  # MHz
+    with QtCore.QSignalBlocker(QtTSA.centre_freq), QtCore.QSignalBlocker(QtTSA.span_freq):
+        QtTSA.centre_freq.setValue(float(centreF))
+        QtTSA.span_freq.setValue(float(spanF))
+    tinySA.freq_changed(True)
+    numbers.dwm.submit()
+
+
+def oscCentre(centreF):
+    oscCentreSpan(centreF, QtTSA.span_freq.value())
+
+
+def oscSpan(spanF):
+    oscCentreSpan(QtTSA.centre_freq.value(), spanF)
+
+
+def oscRBW(rbw):  # kHz, snapped to the nearest value the TinySA offers, or 'auto'
+    if str(rbw).lower() == 'auto':
+        QtTSA.rbw_auto.setChecked(True)
+    else:
+        values = [float(QtTSA.rbw_box.itemText(i)) for i in range(QtTSA.rbw_box.count())]
+        nearest = min(range(len(values)), key=lambda i: abs(values[i] - float(rbw)))
+        QtTSA.rbw_auto.setChecked(False)
+        with QtCore.QSignalBlocker(QtTSA.rbw_box):
+            QtTSA.rbw_box.setCurrentIndex(nearest)
+    tinySA.rbwChanged()
+    checkboxes.dwm.submit()
+
+
+def oscPoints(points):  # number of sweep points, or 'auto'
+    if str(points).lower() == 'auto':
+        if QtTSA.rbw_auto.isChecked():
+            logging.info('OSC: points auto is not available when RBW is auto')
+            return
+        QtTSA.points_auto.setChecked(True)
+    else:
+        QtTSA.points_auto.setChecked(False)
+        QtTSA.points_box.setValue(int(float(points)))
+    pointsChanged()
+
+
+def oscStatus(*args):  # replies with /tinysa/status to the sender
+    rbw = 'auto' if QtTSA.rbw_auto.isChecked() else QtTSA.rbw_box.currentText()
+    return [int(tinySA.usb is not None), int(tinySA.sweeping),
+            float(QtTSA.start_freq.value()), float(QtTSA.stop_freq.value()),
+            float(QtTSA.centre_freq.value()), float(QtTSA.span_freq.value()),
+            rbw, int(tinySA.setPoints())]
+
+
+def startOSC(host, port, reply_port):
+    try:
+        server = OSCServer(host, port, reply_port)
+    except RuntimeError as error:
+        logging.info(error)
+        return None
+    handlers = {'/tinysa/run': oscRun, '/tinysa/stop': oscStop, '/tinysa/toggle': oscToggle,
+                '/tinysa/freq/start': oscStart, '/tinysa/freq/stop': oscStopF, '/tinysa/freq/range': oscFreqRange,
+                '/tinysa/freq/centre': oscCentre, '/tinysa/freq/center': oscCentre, '/tinysa/freq/span': oscSpan,
+                '/tinysa/freq/centrespan': oscCentreSpan, '/tinysa/freq/centerspan': oscCentreSpan,
+                '/tinysa/rbw': oscRBW, '/tinysa/points': oscPoints, '/tinysa/status': oscStatus}
+    for address, function in handlers.items():
+        server.map(address, function)
+    return server
+
+
+###############################################################################
 # Instantiate classes
 
 
 tinySA = Analyser()
+
+# command line options (unknown options are left for Qt)
+parser = argparse.ArgumentParser(description='QtTinySA')
+parser.add_argument('--osc-port', type=int, default=0, help='enable OSC remote control on this UDP port')
+parser.add_argument('--osc-host', default='127.0.0.1', help='address to listen on for OSC (0.0.0.0 = all)')
+parser.add_argument('--osc-reply-port', type=int, default=None, help='UDP port to send OSC replies to')
+cmdArgs, _ = parser.parse_known_args()
 
 # create QApplication for the GUI
 loader = CustomLoader()
@@ -2357,6 +2471,9 @@ tinySA.setGUI()
 usbCheck = QtCore.QTimer()
 usbCheck.timeout.connect(tinySA.isConnected)
 usbCheck.start(500)  # check again every 500mS
+
+# optional OSC remote control
+osc = startOSC(cmdArgs.osc_host, cmdArgs.osc_port, cmdArgs.osc_reply_port) if cmdArgs.osc_port else None
 
 ###############################################################################
 # run the application until the user closes it
