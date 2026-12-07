@@ -39,7 +39,7 @@ Changing a setting while the sweep is running restarts the sweep with the new se
 
 ## Bitfocus Companion
 
-There is a Companion module with ready-made buttons (bands, RBW, span, run/stop): `companion-module-g4ixt-qttinysa`.
+There is a Companion module with ready-made buttons (bands, RBW, span, run/stop): [companion-module-qttinysa](https://github.com/wreutz/companion-module-qttinysa).
 
 ## Example (Python)
 
