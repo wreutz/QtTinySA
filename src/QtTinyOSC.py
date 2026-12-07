@@ -55,7 +55,10 @@ class OSCServer(QtCore.QObject):
             return
         builder = OscMessageBuilder(address=address)
         for arg in args:
-            builder.add_arg(arg)
+            if isinstance(arg, float):
+                builder.add_arg(arg, 'd')  # float64: float32 is only ~0.5 kHz accurate at 6 GHz
+            else:
+                builder.add_arg(arg)
         host, port = target
         self.socket.writeDatagram(builder.build().dgram, QtNetwork.QHostAddress(host), port)
 

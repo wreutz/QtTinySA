@@ -18,6 +18,8 @@ Needs `pip install python-osc`.
 ## Messages
 
 Frequencies are in **MHz** and RBW in **kHz**, the same units as the GUI.
+Numbers may be sent as int32, float32 or float64; float64 is best for frequencies above about 1 GHz.
+Replies send numbers with decimals as float64.
 Changing a setting while the sweep is running restarts the sweep with the new setting, just like the GUI.
 
 | Address | Arguments | Action |
@@ -34,6 +36,10 @@ Changing a setting while the sweep is running restarts the sweep with the new se
 | `/tinysa/rbw` | kHz or `"auto"` | resolution bandwidth; snapped to the nearest value the TinySA offers |
 | `/tinysa/points` | number or `"auto"` | number of sweep points |
 | `/tinysa/status` | | replies with `/tinysa/status connected running start stop centre span rbw points` |
+
+## Bitfocus Companion
+
+There is a Companion module with ready-made buttons (bands, RBW, span, run/stop): `companion-module-g4ixt-qttinysa`.
 
 ## Example (Python)
 
