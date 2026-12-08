@@ -25,6 +25,7 @@ Serial communication commands are based on Martin's Python NanoVNA/TinySA Toolse
 import os
 import time
 import logging
+import argparse
 
 from platform import system
 from PySide6 import QtCore
@@ -48,6 +49,7 @@ from modules.exporters import WWBExporter, WSMExporter
 from modules.graphs import SurfaceGraph, PhaseNoiseGraph, SpectrumGraph, PolarGraph
 from modules.devices import USBdevice, Worker, WorkerSignals
 from modules.utility import resource_path
+from modules.osc import OSCServer
 
 # Defaults to non local configuration/data dirs - needed for packaging
 if system() == "Linux":
@@ -60,6 +62,13 @@ if system() == "Linux":
 logging.basicConfig(format="%(message)s", level=logging.INFO)
 threadpool = QtCore.QThreadPool()
 basedir = os.path.dirname(__file__)
+
+# command line options (unknown options are left for Qt)
+parser = argparse.ArgumentParser(description='QtTinySA')
+parser.add_argument('--osc-port', type=int, default=0, help='enable OSC remote control on this UDP port')
+parser.add_argument('--osc-host', default='127.0.0.1', help='address to listen on for OSC (0.0.0.0 = all)')
+parser.add_argument('--osc-reply-port', type=int, default=None, help='UDP port to send OSC replies to')
+cmdArgs, _ = parser.parse_known_args()
 
 # create QApplication for the GUI
 app = QApplication.instance()
@@ -1401,6 +1410,8 @@ def run_on_start():
 
 def exit_handler():
     '''Save gui field vals, marker freqs and checkbox states. Close usb ports, config database and windows'''
+    if osc:
+        osc.close()
     usbCheck.stop()
     tinySA.mkr_update_timer.stop()
     if usbInstr.is_scanning:
@@ -1494,6 +1505,116 @@ def save_location_valid():
     else:
         settings.ui.save_folder.setStyleSheet(("background-color:red"))
         return False
+
+###############################################################################
+# OSC remote control.  All handlers run in the GUI thread (see modules/osc.py).
+# Frequencies are in MHz and RBW in kHz, the same units as the GUI.
+
+
+def oscConnected():
+    return bool(usbInstr.devices) and any(device is not None for device in usbInstr.devices)
+
+
+def oscRun(*args):  # /tinysa/run [1|0]  - no argument or non-zero starts the scan, zero stops it
+    start = True if not args else bool(float(args[0]))
+    if not oscConnected():
+        logging.info('OSC: no spectrum analyser connected')
+        return
+    if start != usbInstr.is_scanning:
+        tinySA.scan()  # toggles, like the scan button
+
+
+def oscStop(*args):
+    oscRun(0)
+
+
+def oscToggle(*args):
+    oscRun(0 if usbInstr.is_scanning else 1)
+
+
+def oscFreqRange(startF, stopF):  # MHz
+    startF, stopF = sorted((float(startF), float(stopF)))
+    with QSignalBlocker(QtTSA.start_freq), QSignalBlocker(QtTSA.stop_freq):
+        QtTSA.start_freq.setValue(startF)
+        QtTSA.stop_freq.setValue(stopF)
+    tinySA.setStartFreq()  # updates centre/span and restarts a running scan
+    numbers.dwm.submit()
+
+
+def oscStart(startF):
+    oscFreqRange(float(startF), max(float(startF), QtTSA.stop_freq.value()))
+
+
+def oscStopF(stopF):
+    oscFreqRange(min(float(stopF), QtTSA.start_freq.value()), float(stopF))
+
+
+def oscCentreSpan(centreF, spanF):  # MHz
+    with QSignalBlocker(QtTSA.centre_freq), QSignalBlocker(QtTSA.span_freq):
+        QtTSA.centre_freq.setValue(float(centreF))
+        QtTSA.span_freq.setValue(float(spanF))
+    tinySA.setCentreFreq()  # updates start/stop and restarts a running scan
+    numbers.dwm.submit()
+
+
+def oscCentre(centreF):
+    oscCentreSpan(centreF, QtTSA.span_freq.value())
+
+
+def oscSpan(spanF):
+    oscCentreSpan(QtTSA.centre_freq.value(), spanF)
+
+
+def oscRBW(rbw):  # kHz, snapped to the nearest value offered, or 'auto'
+    with QSignalBlocker(QtTSA.rbw_box), QSignalBlocker(QtTSA.rbw_auto):
+        if str(rbw).lower() == 'auto':
+            QtTSA.rbw_auto.setChecked(True)
+        else:
+            values = [float(QtTSA.rbw_box.itemText(i)) for i in range(QtTSA.rbw_box.count())]
+            nearest = min(range(len(values)), key=lambda i: abs(values[i] - float(rbw)))
+            QtTSA.rbw_auto.setChecked(False)
+            QtTSA.rbw_box.setCurrentIndex(nearest)
+    tinySA.rbwChanged()
+    checkboxes.dwm.submit()
+
+
+def oscPoints(points):  # number of sweep points, or 'auto'
+    with QSignalBlocker(QtTSA.points_auto), QSignalBlocker(QtTSA.points_box):
+        if str(points).lower() == 'auto':
+            if QtTSA.rbw_auto.isChecked():
+                logging.info('OSC: points auto is not available when RBW is auto')
+                return
+            QtTSA.points_auto.setChecked(True)
+        else:
+            QtTSA.points_auto.setChecked(False)
+            QtTSA.points_box.setValue(int(float(points)))
+    pointsChanged()
+
+
+def oscStatus(*args):  # replies with /tinysa/status to the sender
+    rbw = 'auto' if QtTSA.rbw_auto.isChecked() else QtTSA.rbw_box.currentText()
+    tinySA.setPoints()
+    return [int(oscConnected()), int(usbInstr.is_scanning),
+            float(QtTSA.start_freq.value()), float(QtTSA.stop_freq.value()),
+            float(QtTSA.centre_freq.value()), float(QtTSA.span_freq.value()),
+            rbw, int(tinySA.points)]
+
+
+def startOSC(host, port, reply_port):
+    try:
+        server = OSCServer(host, port, reply_port)
+    except RuntimeError as error:
+        logging.info(error)
+        return None
+    handlers = {'/tinysa/run': oscRun, '/tinysa/stop': oscStop, '/tinysa/toggle': oscToggle,
+                '/tinysa/freq/start': oscStart, '/tinysa/freq/stop': oscStopF, '/tinysa/freq/range': oscFreqRange,
+                '/tinysa/freq/centre': oscCentre, '/tinysa/freq/center': oscCentre, '/tinysa/freq/span': oscSpan,
+                '/tinysa/freq/centrespan': oscCentreSpan, '/tinysa/freq/centerspan': oscCentreSpan,
+                '/tinysa/rbw': oscRBW, '/tinysa/points': oscPoints, '/tinysa/status': oscStatus}
+    for address, function in handlers.items():
+        server.map(address, function)
+    return server
+
 
 def connectActive():
     '''Connect signals from controls that send messages to tinySA or use trace data.  Called by setGUI().'''
@@ -1845,6 +1966,9 @@ usbCheck.start(500)
 tinySA.setGraphs()
 tinySA.setGUI()
 tinySA.setSignals()
+
+# optional OSC remote control
+osc = startOSC(cmdArgs.osc_host, cmdArgs.osc_port, cmdArgs.osc_reply_port) if cmdArgs.osc_port else None
 
 ###############################################################################
 # run the application until the user closes it
