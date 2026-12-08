@@ -4,21 +4,10 @@ import sys
 
 block_cipher = None
 
-# Base data files needed on all platforms
-datas_list = [
-    ('QtTSAprefs.db', '.'),
-    ('*.ui', '.'),
-    ('10_baseline.txt', '.'),
-    ('1152_baseline.txt', '.')
-]
-# add DejaVu fonts only on macOS
-if sys.platform == 'darwin':
-    datas_list.append(('assets/*', 'assets'))
-
 common = {
     'pathex': [],
     'binaries': [],
-    'datas': datas_list,
+    'datas': [('QtTSAprefs.db', '.'), ('*.ui', '.'), ('./modules/10_baseline.txt', '.'), ('./modules/1152_baseline.txt', '.')],
     'hiddenimports': [],
     'hookspath': [],
     'hooksconfig': {},
