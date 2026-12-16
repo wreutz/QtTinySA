@@ -21,6 +21,7 @@ from PySide6.QtQuickWidgets import QQuickWidget
 # test
 
 import pyqtgraph
+import shiboken6
 
 from modules.utility import Calc, resource_path
 
@@ -63,6 +64,14 @@ class SurfaceGraph(QObject):
         self.set_axis(self.surface.axisY, "Signal dBm")
         self.set_axis(self.surface.axisZ, "Sweep number")
         self.set_display()
+
+    def close(self):
+        '''Delete the 3D surface while its QQuickWidget still exists.  Left to Python's shutdown, PySide destroys it
+           after the widget has gone, which crashes the application on exit (segmentation fault).'''
+        if self.surface is not None:
+            self.surface.widget().removeEventFilter(self._resize_filter)
+            shiboken6.delete(self.surface)
+            self.surface = None
 
     def set_axis(self, axis, name):
         ax = axis()

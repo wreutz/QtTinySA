@@ -1422,6 +1422,7 @@ def exit_handler():
     checkboxes.dwm.submit()
     numbers.dwm.submit()
     disconnect(config)
+    tinySA.timespectrum.close()  # avoids a segmentation fault on exit
     app.closeAllWindows()
     logging.info('QtTinySA Closed')
 
