@@ -1665,9 +1665,7 @@ class OSCControl:
         self.stop()
         self.running_config = config
         enabled, host, port, reply_port = config
-        for widget in (self.ui.osc_host, self.ui.osc_port, self.ui.osc_reply_port):
-            widget.setEnabled(enabled)
-        if not enabled:
+        if not enabled:  # address and ports stay editable, so they can be set before enabling
             self.set_status('OSC is off', '')
             return
         if QHostAddress(host).isNull():
