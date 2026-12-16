@@ -5,7 +5,9 @@ import sys
 common = {
     'pathex': [],
     'binaries': [],
-    'datas': [('QtTSAprefs.db', '.'), ('*.ui', '.'), ('./modules/10_baseline.txt', '.'), ('./modules/1152_baseline.txt', '.')],
+    # resource_path() looks for these at the top level of the bundle
+    'datas': [('QtTSAprefs.db', '.'), ('modules/*.ui', '.'), ('modules/10_baseline.txt', '.'),
+              ('modules/1152_baseline.txt', '.'), ('tinySAsmall.png', '.')],
     'hiddenimports': [],
     'hookspath': [],
     'hooksconfig': {},

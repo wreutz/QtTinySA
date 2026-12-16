@@ -37,6 +37,7 @@ from PySide6.QtWidgets import QTableWidgetItem, QInputDialog, QLineEdit
 from PySide6.QtSql import QSqlDatabase, QSqlRelation, QSqlRelationalTableModel, QSqlRelationalDelegate, QSqlQuery
 from PySide6.QtGui import QPixmap, QIcon
 from PySide6.QtNetwork import QHostAddress
+from PySide6.QtQuickWidgets import QQuickWidget
 
 import shutil
 import platformdirs
@@ -106,6 +107,8 @@ class CustomLoader(QUiLoader):
             return pyqtgraph.PlotWidget(parent=parent)
         if className == "GraphicsView":
             return pyqtgraph.GraphicsView(parent=parent)
+        if className == "QQuickWidget":  # without this, a packaged app needs Qt's designer plugin to create it
+            return QQuickWidget(parent)
         return super().createWidget(className, parent, file_name)
 
 
