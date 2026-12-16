@@ -1,17 +1,35 @@
 # OSC remote control
 
 QtTinySA can be controlled over [Open Sound Control](https://opensoundcontrol.stanford.edu/) (UDP).
-It is off by default. Turn it on by giving a port on the command line:
+It is off by default.
 
-```
-python QtTinySA.py --osc-port 9000
-```
+## Turning it on
 
-| Option | Default | Meaning |
+In QtTinySA open **Settings** and use the **OSC Remote Control** section:
+
+| Setting | Default | Meaning |
 |---|---|---|
-| `--osc-port N` | off | UDP port to listen on |
-| `--osc-host ADDR` | `127.0.0.1` | address to listen on; use `0.0.0.0` to accept messages from other machines (phone, tablet, ...) |
-| `--osc-reply-port N` | sender's port | UDP port that replies (`/tinysa/status`) are sent to |
+| Enable OSC remote control | off | Starts or stops the OSC server straight away |
+| Listen on address | `127.0.0.1` | `127.0.0.1` accepts OSC from this computer only; `0.0.0.0` accepts it from any network (other computers, phones, Bitfocus Companion) |
+| OSC port (UDP) | 9000 | Port to listen on |
+| Reply port | 0 | Port that `/tinysa/status` replies go to; 0 sends them back to the port the request came from |
+
+Changes take effect immediately and are remembered (in `QtTinySA.conf`, next to the settings database).
+The line below the settings shows whether OSC is listening, or why it could not start (for example, the port is already in use).
+
+### Command line
+
+The same settings can be given on the command line. They override the saved settings for that run, and `--osc-port` also turns OSC on:
+
+```
+python QtTinySA.py --osc-port 9000 --osc-host 0.0.0.0
+```
+
+| Option | Meaning |
+|---|---|
+| `--osc-port N` | Turn OSC on, listening on UDP port N |
+| `--osc-host ADDR` | Address to listen on |
+| `--osc-reply-port N` | Port that replies are sent to |
 
 Needs `pip install python-osc`.
 

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import QMessageBox, QDataWidgetMapper, QFileDialog, QAppl
 from PySide6.QtWidgets import QTableWidgetItem, QInputDialog, QLineEdit
 from PySide6.QtSql import QSqlDatabase, QSqlRelation, QSqlRelationalTableModel, QSqlRelationalDelegate, QSqlQuery
 from PySide6.QtGui import QPixmap, QIcon
+from PySide6.QtNetwork import QHostAddress
 
 import shutil
 import platformdirs
@@ -66,7 +67,7 @@ basedir = os.path.dirname(__file__)
 # command line options (unknown options are left for Qt)
 parser = argparse.ArgumentParser(description='QtTinySA')
 parser.add_argument('--osc-port', type=int, default=0, help='enable OSC remote control on this UDP port')
-parser.add_argument('--osc-host', default='127.0.0.1', help='address to listen on for OSC (0.0.0.0 = all)')
+parser.add_argument('--osc-host', default=None, help='address to listen on for OSC (0.0.0.0 = all)')
 parser.add_argument('--osc-reply-port', type=int, default=None, help='UDP port to send OSC replies to')
 cmdArgs, _ = parser.parse_known_args()
 
@@ -1410,8 +1411,7 @@ def run_on_start():
 
 def exit_handler():
     '''Save gui field vals, marker freqs and checkbox states. Close usb ports, config database and windows'''
-    if osc:
-        osc.close()
+    oscControl.stop()
     usbCheck.stop()
     tinySA.mkr_update_timer.stop()
     if usbInstr.is_scanning:
@@ -1602,11 +1602,8 @@ def oscStatus(*args):  # replies with /tinysa/status to the sender
 
 
 def startOSC(host, port, reply_port):
-    try:
-        server = OSCServer(host, port, reply_port)
-    except RuntimeError as error:
-        logging.info(error)
-        return None
+    '''Starts an OSC server with all handlers mapped.  Raises RuntimeError if the port cannot be opened.'''
+    server = OSCServer(host, port, reply_port)
     handlers = {'/tinysa/run': oscRun, '/tinysa/stop': oscStop, '/tinysa/toggle': oscToggle,
                 '/tinysa/freq/start': oscStart, '/tinysa/freq/stop': oscStopF, '/tinysa/freq/range': oscFreqRange,
                 '/tinysa/freq/centre': oscCentre, '/tinysa/freq/center': oscCentre, '/tinysa/freq/span': oscSpan,
@@ -1615,6 +1612,85 @@ def startOSC(host, port, reply_port):
     for address, function in handlers.items():
         server.map(address, function)
     return server
+
+
+class OSCControl:
+    '''OSC settings in the Settings dialog: saved with QSettings, applied as soon as they change.
+       Command line options (--osc-port, --osc-host, --osc-reply-port) override the saved values at startup.'''
+
+    def __init__(self, ui, cmd):
+        self.ui = ui
+        self.server = None
+        self.running_config = None
+        self.store = QtCore.QSettings('QtTinySA', 'QtTinySA')
+        enabled = self.store.value('osc/enabled', False, type=bool)
+        host = self.store.value('osc/host', '127.0.0.1', type=str)
+        port = self.store.value('osc/port', 9000, type=int)
+        reply_port = self.store.value('osc/reply_port', 0, type=int)
+        if cmd.osc_port:
+            enabled, port = True, cmd.osc_port
+        if cmd.osc_host:
+            host = cmd.osc_host
+        if cmd.osc_reply_port is not None:
+            reply_port = cmd.osc_reply_port
+        with QSignalBlocker(ui.osc_enable), QSignalBlocker(ui.osc_host), QSignalBlocker(ui.osc_port), \
+                QSignalBlocker(ui.osc_reply_port):
+            ui.osc_enable.setChecked(enabled)
+            ui.osc_host.setCurrentText(host)
+            ui.osc_port.setValue(port)
+            ui.osc_reply_port.setValue(reply_port)
+        ui.osc_enable.toggled.connect(self.changed)
+        ui.osc_host.activated.connect(self.changed)
+        ui.osc_host.lineEdit().editingFinished.connect(self.changed)
+        ui.osc_port.editingFinished.connect(self.changed)
+        ui.osc_reply_port.editingFinished.connect(self.changed)
+        self.apply()
+
+    def config(self):
+        return (self.ui.osc_enable.isChecked(), self.ui.osc_host.currentText().strip() or '127.0.0.1',
+                self.ui.osc_port.value(), self.ui.osc_reply_port.value())
+
+    def changed(self):
+        enabled, host, port, reply_port = self.config()
+        self.store.setValue('osc/enabled', enabled)
+        self.store.setValue('osc/host', host)
+        self.store.setValue('osc/port', port)
+        self.store.setValue('osc/reply_port', reply_port)
+        self.apply()
+
+    def apply(self):
+        config = self.config()
+        if config == self.running_config and (self.server is not None or not config[0]):
+            return  # nothing changed
+        self.stop()
+        self.running_config = config
+        enabled, host, port, reply_port = config
+        for widget in (self.ui.osc_host, self.ui.osc_port, self.ui.osc_reply_port):
+            widget.setEnabled(enabled)
+        if not enabled:
+            self.set_status('OSC is off', '')
+            return
+        if QHostAddress(host).isNull():
+            self.set_status(f'OSC error: "{host}" is not an IP address', 'color: red')
+            return
+        try:
+            self.server = startOSC(host, port, reply_port or None)
+        except RuntimeError as error:
+            logging.info(error)
+            self.set_status(f'OSC error: {str(error).removeprefix("OSC: ")}', 'color: red')
+            return
+        where = 'this computer only' if host.startswith('127.') else 'all networks' if host == '0.0.0.0' else host
+        self.set_status(f'Listening on UDP {host}:{port} ({where})', 'color: green')
+
+    def set_status(self, text, style):
+        self.ui.osc_status.setText(text)
+        self.ui.osc_status.setStyleSheet(style)
+
+    def stop(self):
+        if self.server:
+            self.server.close()
+            self.server = None
+            logging.info('OSC server stopped')
 
 
 def connectActive():
@@ -1968,8 +2044,8 @@ tinySA.setGraphs()
 tinySA.setGUI()
 tinySA.setSignals()
 
-# optional OSC remote control
-osc = startOSC(cmdArgs.osc_host, cmdArgs.osc_port, cmdArgs.osc_reply_port) if cmdArgs.osc_port else None
+# OSC remote control, configured in the Settings dialog or on the command line
+oscControl = OSCControl(settings.ui, cmdArgs)
 
 ###############################################################################
 # run the application until the user closes it
