@@ -1411,6 +1411,10 @@ def run_on_start():
 
 def exit_handler():
     '''Save gui field vals, marker freqs and checkbox states. Close usb ports, config database and windows'''
+    # Called by File > Quit and again when app.exec() returns, so only run once
+    if getattr(exit_handler, 'done', False):
+        return
+    exit_handler.done = True
     oscControl.stop()
     usbCheck.stop()
     tinySA.mkr_update_timer.stop()
